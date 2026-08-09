@@ -1,6 +1,6 @@
 # POS frontend
 
-Single-page Next.js App Router UI with no state library or design system.
+Next.js App Router POS workspace using Supabase Auth, Supabase Storage, Tailwind CSS, and shadcn/ui components.
 
 ```bash
 cd frontend
@@ -12,5 +12,6 @@ It calls `http://localhost:8080/api` by default. Override it with a `.env.local`
 
 ```text
 NEXT_PUBLIC_API_URL=http://localhost:8080/api
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
-

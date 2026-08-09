@@ -1,8 +1,38 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import {
+  Boxes,
+  CircleDollarSign,
+  ImagePlus,
+  LogOut,
+  Package,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { productImageBucket, supabase } from "@/lib/supabase";
 
-type Product = { id: number; name: string; price: number; stock: number };
+type Product = { id: number; name: string; price: number; stock: number; imageUrl: string | null };
+type ProductInput = Omit<Product, "id">;
 type SaleItem = { id: number; productName: string; quantity: number; subtotal: number };
 type Sale = { id: number; createdAt: string; total: number; items: SaleItem[] };
 type Cart = Record<number, number>;
@@ -10,41 +40,220 @@ type Cart = Record<number, number>;
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api";
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
+function AuthScreen() {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setNotice("");
+    const form = new FormData(event.currentTarget);
+    const credentials = { email: String(form.get("email")), password: String(form.get("password")) };
+    const result = mode === "login"
+      ? await supabase.auth.signInWithPassword(credentials)
+      : await supabase.auth.signUp({ ...credentials, options: { emailRedirectTo: window.location.origin } });
+    setBusy(false);
+    if (result.error) return setNotice(result.error.message);
+    if (mode === "signup" && !result.data.session) setNotice("Check your email to confirm your account, then sign in.");
+  }
+
+  return (
+    <main className="grid min-h-screen lg:grid-cols-[1.05fr_.95fr]">
+      <section className="relative hidden overflow-hidden bg-slate-950 p-12 text-white lg:flex lg:flex-col lg:justify-between">
+        <div className="absolute -right-24 -top-24 size-96 rounded-full bg-blue-500/25 blur-3xl" />
+        <div className="absolute -bottom-28 -left-24 size-96 rounded-full bg-cyan-400/15 blur-3xl" />
+        <div className="relative flex items-center gap-3 text-lg font-semibold">
+          <span className="grid size-10 place-items-center rounded-xl bg-blue-500"><Sparkles className="size-5" /></span>
+          Northstar POS
+        </div>
+        <div className="relative max-w-xl">
+          <Badge className="mb-6 border-white/15 bg-white/10 text-white">Secure retail workspace</Badge>
+          <h1 className="text-5xl font-semibold leading-[1.05] tracking-[-0.05em]">Your products, sales, and stock in one calm workspace.</h1>
+          <p className="mt-6 max-w-lg text-lg leading-8 text-slate-300">Fast checkout, simple inventory controls, and product images backed by Supabase Storage.</p>
+        </div>
+        <p className="relative text-sm text-slate-500">Built for focused teams who want fewer clicks.</p>
+      </section>
+
+      <section className="flex items-center justify-center p-6 sm:p-12">
+        <Card className="w-full max-w-md border-slate-200/80 shadow-xl shadow-slate-200/60">
+          <CardHeader className="space-y-3 pb-4">
+            <div className="grid size-11 place-items-center rounded-xl bg-blue-600 text-white lg:hidden"><Sparkles className="size-5" /></div>
+            <CardTitle className="text-2xl">{mode === "login" ? "Welcome back" : "Create your account"}</CardTitle>
+            <CardDescription>{mode === "login" ? "Sign in to open your POS workspace." : "Set up secure access to your store."}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form className="space-y-5" onSubmit={submit}>
+              <div className="space-y-2">
+                <Label htmlFor="email">Email</Label>
+                <Input id="email" name="email" type="email" autoComplete="email" placeholder="you@company.com" required />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="password">Password</Label>
+                <Input id="password" name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={6} required />
+              </div>
+              {notice && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p>}
+              <Button className="w-full" size="lg" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</Button>
+            </form>
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              {mode === "login" ? "New to Northstar?" : "Already have an account?"}{" "}
+              <button className="font-medium text-primary hover:underline" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setNotice(""); }}>
+                {mode === "login" ? "Create an account" : "Sign in"}
+              </button>
+            </p>
+          </CardContent>
+        </Card>
+      </section>
+    </main>
+  );
+}
+
+function ProductDialog({ open, product, onOpenChange, onSave }: {
+  open: boolean;
+  product: Product | null;
+  onOpenChange: (open: boolean) => void;
+  onSave: (input: ProductInput, uploadedPath: string | null) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    const form = new FormData(event.currentTarget);
+    const file = form.get("image");
+    let imageUrl = product?.imageUrl ?? null;
+    let uploadedPath: string | null = null;
+
+    try {
+      if (file instanceof File && file.size) {
+        if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+        if (file.size > 5 * 1024 * 1024) throw new Error("Image must be 5 MB or smaller.");
+        const extension = (file.name.split(".").pop() ?? "jpg").replace(/[^a-z0-9]/gi, "") || "jpg";
+        const { data: userData } = await supabase.auth.getUser();
+        uploadedPath = `${userData.user?.id ?? "products"}/${crypto.randomUUID()}.${extension}`;
+        const upload = await supabase.storage.from(productImageBucket).upload(uploadedPath, file, { contentType: file.type });
+        if (upload.error) throw upload.error;
+        imageUrl = supabase.storage.from(productImageBucket).getPublicUrl(uploadedPath).data.publicUrl;
+      }
+      await onSave({
+        name: String(form.get("name")).trim(),
+        price: Number(form.get("price")),
+        stock: Number(form.get("stock")),
+        imageUrl,
+      }, uploadedPath);
+      onOpenChange(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save product");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent key={product?.id ?? "new"}>
+        <DialogHeader>
+          <DialogTitle>{product ? "Edit product" : "Add product"}</DialogTitle>
+          <DialogDescription>Update the item details and optionally attach a product image.</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={submit}>
+          <div className="space-y-2">
+            <Label htmlFor="product-name">Product name</Label>
+            <Input id="product-name" name="name" defaultValue={product?.name} maxLength={120} required />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="product-price">Price</Label>
+              <Input id="product-price" name="price" type="number" min="0.01" step="0.01" defaultValue={product?.price} required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="product-stock">Stock</Label>
+              <Input id="product-stock" name="stock" type="number" min="0" step="1" defaultValue={product?.stock} required />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="product-image">Product image</Label>
+            <Input id="product-image" name="image" type="file" accept="image/*" />
+            <p className="text-xs text-muted-foreground">JPG, PNG, WebP, or GIF up to 5 MB.</p>
+          </div>
+          {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? "Saving…" : product ? "Save changes" : "Add product"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function storagePath(imageUrl: string) {
+  const marker = `/storage/v1/object/public/${productImageBucket}/`;
+  try {
+    const pathname = new URL(imageUrl).pathname;
+    const start = pathname.indexOf(marker);
+    return start < 0 ? null : decodeURIComponent(pathname.slice(start + marker.length));
+  } catch {
+    return null;
+  }
+}
+
 export default function Home() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [cart, setCart] = useState<Cart>({});
-  const [message, setMessage] = useState("Loading products…");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [productDialogOpen, setProductDialogOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+
+  useEffect(() => {
+    void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setAuthReady(true); });
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => { setSession(nextSession); setAuthReady(true); });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const api = useCallback(async (path: string, init?: RequestInit) => {
+    if (!session) throw new Error("Please sign in again");
+    const response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, ...init?.headers },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.message ?? `Request failed (${response.status})`);
+    }
+    return response;
+  }, [session]);
 
   const loadData = useCallback(async () => {
+    if (!session) return;
+    setLoading(true);
     try {
-      const [productResponse, saleResponse] = await Promise.all([
-        fetch(`${API_URL}/products`, { cache: "no-store" }),
-        fetch(`${API_URL}/sales`, { cache: "no-store" }),
-      ]);
-      if (!productResponse.ok || !saleResponse.ok) throw new Error("The API is unavailable");
+      const [productResponse, saleResponse] = await Promise.all([api("/products"), api("/sales")]);
       setProducts(await productResponse.json());
       setSales(await saleResponse.json());
       setMessage("");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load data");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "Could not load data");
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [api, session]);
 
   useEffect(() => { void loadData(); }, [loadData]);
 
-  const cartItems = useMemo(
-    () => products.filter((product) => cart[product.id]).map((product) => ({
-      product,
-      quantity: cart[product.id],
-    })),
-    [cart, products],
-  );
-  const total = cartItems.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0,
-  );
+  const cartItems = useMemo(() => products.filter((product) => cart[product.id]).map((product) => ({ product, quantity: cart[product.id] })), [cart, products]);
+  const total = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const inventoryValue = products.reduce((sum, product) => sum + product.price * product.stock, 0);
+  const lowStock = products.filter((product) => product.stock < 10).length;
 
   function changeQuantity(product: Product, quantity: number) {
     setCart((current) => {
@@ -55,103 +264,154 @@ export default function Home() {
     });
   }
 
+  async function removeImage(imageUrl: string | null) {
+    const path = imageUrl ? storagePath(imageUrl) : null;
+    if (path) await supabase.storage.from(productImageBucket).remove([path]);
+  }
+
+  async function saveProduct(input: ProductInput, uploadedPath: string | null) {
+    try {
+      await api(editingProduct ? `/products/${editingProduct.id}` : "/products", {
+        method: editingProduct ? "PUT" : "POST",
+        body: JSON.stringify(input),
+      });
+      if (editingProduct?.imageUrl && editingProduct.imageUrl !== input.imageUrl) await removeImage(editingProduct.imageUrl);
+      await loadData();
+      setMessage(editingProduct ? "Product updated" : "Product added");
+    } catch (cause) {
+      if (uploadedPath) await supabase.storage.from(productImageBucket).remove([uploadedPath]);
+      throw cause;
+    }
+  }
+
+  async function deleteProduct(product: Product) {
+    if (!window.confirm(`Delete ${product.name}? This cannot be undone.`)) return;
+    try {
+      await api(`/products/${product.id}`, { method: "DELETE" });
+      await removeImage(product.imageUrl);
+      setCart((current) => { const next = { ...current }; delete next[product.id]; return next; });
+      await loadData();
+      setMessage("Product deleted");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "Could not delete product");
+    }
+  }
+
   async function checkout() {
     if (!cartItems.length) return;
     setCheckingOut(true);
-    setMessage("");
     try {
-      const response = await fetch(`${API_URL}/sales`, {
+      const response = await api("/sales", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: cartItems.map(({ product, quantity }) => ({ productId: product.id, quantity })),
-        }),
+        body: JSON.stringify({ items: cartItems.map(({ product, quantity }) => ({ productId: product.id, quantity })) }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.message ?? "Checkout failed");
+      const sale: Sale = await response.json();
       setCart({});
       await loadData();
-      setMessage(`Sale #${body.id} completed`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Checkout failed");
+      setMessage(`Sale #${sale.id} completed`);
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "Checkout failed");
     } finally {
       setCheckingOut(false);
     }
   }
 
+  if (!authReady) return <main className="grid min-h-screen place-items-center"><RefreshCw className="size-6 animate-spin text-primary" /></main>;
+  if (!session) return <AuthScreen />;
+
   return (
-    <main>
-      <header>
-        <div>
-          <p className="eyebrow">INTERVIEW DEMO</p>
-          <h1>Counter POS</h1>
-          <p className="subtitle">A small checkout flow, from shelf to sale.</p>
+    <main className="min-h-screen">
+      <header className="border-b bg-white/90 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-200"><Sparkles className="size-5" /></span>
+            <div><p className="font-semibold leading-tight">Northstar POS</p><p className="text-xs text-muted-foreground">Inventory & checkout</p></div>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="hidden text-sm text-muted-foreground sm:block">{session.user.email}</span>
+            <Button variant="outline" size="sm" onClick={() => void supabase.auth.signOut()}><LogOut /> Sign out</Button>
+          </div>
         </div>
-        <div className="status">{message || `${products.length} products ready`}</div>
       </header>
 
-      <div className="workspace">
-        <section>
-          <div className="section-heading">
-            <h2>Products</h2>
-            <button className="text-button" onClick={() => void loadData()}>Refresh</button>
+      <div className="mx-auto max-w-7xl space-y-7 px-4 py-8 sm:px-6 lg:px-8">
+        <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <p className="mb-2 text-sm font-medium text-blue-600">STORE OVERVIEW</p>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Good to see you.</h1>
+            <p className="mt-2 text-muted-foreground">Manage inventory and keep the counter moving.</p>
           </div>
-          <div className="products">
-            {products.map((product) => (
-              <article className="product" key={product.id}>
-                <div>
-                  <span className="stock">{product.stock} in stock</span>
-                  <h3>{product.name}</h3>
-                  <strong>{money.format(product.price)}</strong>
-                </div>
-                <button
-                  onClick={() => changeQuantity(product, (cart[product.id] ?? 0) + 1)}
-                  disabled={product.stock === 0 || cart[product.id] === product.stock}
-                >Add</button>
-              </article>
-            ))}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => void loadData()} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} /> Refresh</Button>
+            <Button onClick={() => { setEditingProduct(null); setProductDialogOpen(true); }}><Plus /> Add product</Button>
           </div>
         </section>
 
-        <aside>
-          <div className="section-heading"><h2>Current sale</h2><span>{cartItems.length} items</span></div>
-          {cartItems.length === 0 ? (
-            <p className="empty">Your cart is empty. Add a product to begin.</p>
-          ) : (
-            <div className="cart-list">
-              {cartItems.map(({ product, quantity }) => (
-                <div className="cart-row" key={product.id}>
-                  <div><b>{product.name}</b><small>{money.format(product.price)} each</small></div>
-                  <div className="stepper">
-                    <button aria-label={`Remove one ${product.name}`} onClick={() => changeQuantity(product, quantity - 1)}>−</button>
-                    <span>{quantity}</span>
-                    <button aria-label={`Add one ${product.name}`} onClick={() => changeQuantity(product, quantity + 1)} disabled={quantity >= product.stock}>+</button>
-                  </div>
+        {message && <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">{message}</div>}
+
+        <section className="grid gap-4 sm:grid-cols-3">
+          <Card><CardContent className="flex items-center gap-4 p-5"><span className="grid size-11 place-items-center rounded-xl bg-blue-50 text-blue-600"><Boxes /></span><div><p className="text-2xl font-semibold">{products.length}</p><p className="text-sm text-muted-foreground">Active products</p></div></CardContent></Card>
+          <Card><CardContent className="flex items-center gap-4 p-5"><span className="grid size-11 place-items-center rounded-xl bg-amber-50 text-amber-600"><TriangleAlert /></span><div><p className="text-2xl font-semibold">{lowStock}</p><p className="text-sm text-muted-foreground">Low-stock items</p></div></CardContent></Card>
+          <Card><CardContent className="flex items-center gap-4 p-5"><span className="grid size-11 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><CircleDollarSign /></span><div><p className="text-2xl font-semibold">{money.format(inventoryValue)}</p><p className="text-sm text-muted-foreground">Inventory value</p></div></CardContent></Card>
+        </section>
+
+        <div className="grid items-start gap-6 lg:grid-cols-[1fr_360px]">
+          <section>
+            <div className="mb-4 flex items-center justify-between"><div><h2 className="text-xl font-semibold">Products</h2><p className="text-sm text-muted-foreground">Click an item to add it to the current sale.</p></div><Badge variant="secondary">{products.length} items</Badge></div>
+            {products.length === 0 ? (
+              <Card><CardContent className="grid min-h-72 place-items-center text-center"><div><ImagePlus className="mx-auto mb-3 size-9 text-muted-foreground" /><h3 className="font-medium">No products yet</h3><p className="mt-1 text-sm text-muted-foreground">Add your first product to start selling.</p></div></CardContent></Card>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {products.map((product) => (
+                  <Card className="group overflow-hidden transition hover:-translate-y-0.5 hover:shadow-md" key={product.id}>
+                    <div className="relative aspect-[4/3] overflow-hidden bg-gradient-to-br from-slate-100 to-blue-50">
+                      {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="size-full object-cover transition duration-300 group-hover:scale-105" /> : <Package className="absolute left-1/2 top-1/2 size-12 -translate-x-1/2 -translate-y-1/2 text-slate-300" />}
+                      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                        <Button className="bg-white/95" variant="outline" size="icon" aria-label={`Edit ${product.name}`} onClick={() => { setEditingProduct(product); setProductDialogOpen(true); }}><Pencil /></Button>
+                        <Button className="bg-white/95 text-red-600 hover:bg-red-50" variant="outline" size="icon" aria-label={`Delete ${product.name}`} onClick={() => void deleteProduct(product)}><Trash2 /></Button>
+                      </div>
+                    </div>
+                    <CardContent className="p-4">
+                      <div className="mb-4 flex items-start justify-between gap-3">
+                        <div><h3 className="font-semibold">{product.name}</h3><p className="mt-1 text-lg font-semibold text-blue-600">{money.format(product.price)}</p></div>
+                        <Badge variant={product.stock < 10 ? "destructive" : "secondary"}>{product.stock} left</Badge>
+                      </div>
+                      <Button className="w-full" variant="secondary" disabled={product.stock === 0 || cart[product.id] === product.stock} onClick={() => changeQuantity(product, (cart[product.id] ?? 0) + 1)}><ShoppingBag /> Add to sale</Button>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <Card className="sticky top-5">
+            <CardHeader><div className="flex items-center justify-between"><CardTitle>Current sale</CardTitle><Badge variant="outline">{cartItems.reduce((sum, item) => sum + item.quantity, 0)} units</Badge></div><CardDescription>Review quantities before checkout.</CardDescription></CardHeader>
+            <CardContent>
+              {cartItems.length === 0 ? <div className="grid min-h-40 place-items-center rounded-xl border border-dashed text-center"><div><ShoppingBag className="mx-auto mb-2 size-8 text-muted-foreground" /><p className="text-sm font-medium">Your cart is empty</p><p className="mt-1 text-xs text-muted-foreground">Add a product to begin.</p></div></div> : (
+                <div className="divide-y">
+                  {cartItems.map(({ product, quantity }) => (
+                    <div className="flex items-center justify-between gap-3 py-4 first:pt-0" key={product.id}>
+                      <div className="min-w-0"><p className="truncate text-sm font-medium">{product.name}</p><p className="text-xs text-muted-foreground">{money.format(product.price)} each</p></div>
+                      <div className="flex items-center gap-2"><Button variant="outline" size="icon" className="size-8" aria-label={`Remove one ${product.name}`} onClick={() => changeQuantity(product, quantity - 1)}>−</Button><span className="w-5 text-center text-sm">{quantity}</span><Button variant="outline" size="icon" className="size-8" aria-label={`Add one ${product.name}`} disabled={quantity >= product.stock} onClick={() => changeQuantity(product, quantity + 1)}>+</Button></div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-          <div className="total"><span>Total</span><strong>{money.format(total)}</strong></div>
-          <button className="checkout" onClick={() => void checkout()} disabled={!cartItems.length || checkingOut}>
-            {checkingOut ? "Processing…" : "Complete checkout"}
-          </button>
-        </aside>
+              )}
+              <div className="mt-5 flex items-end justify-between border-t pt-5"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">Total</p><p className="mt-1 text-3xl font-semibold">{money.format(total)}</p></div></div>
+              <Button className="mt-5 w-full" size="lg" disabled={!cartItems.length || checkingOut} onClick={() => void checkout()}>{checkingOut ? "Processing…" : "Complete checkout"}</Button>
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader><div className="flex items-center justify-between"><div><CardTitle>Recent sales</CardTitle><CardDescription className="mt-1">Your latest 10 completed transactions.</CardDescription></div><Badge variant="secondary">{sales.length}</Badge></div></CardHeader>
+          <CardContent>
+            {sales.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No sales yet.</p> : <div className="divide-y">{sales.map((sale) => <div className="grid grid-cols-[1fr_auto] items-center gap-4 py-4 sm:grid-cols-[1fr_auto_auto]" key={sale.id}><div><p className="text-sm font-medium">Sale #{sale.id}</p><p className="text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleString()}</p></div><span className="hidden text-sm text-muted-foreground sm:block">{sale.items.reduce((sum, item) => sum + item.quantity, 0)} units</span><p className="font-semibold">{money.format(sale.total)}</p></div>)}</div>}
+          </CardContent>
+        </Card>
       </div>
 
-      <section className="sales">
-        <div className="section-heading"><h2>Recent sales</h2><span>Last 10</span></div>
-        {sales.length === 0 ? <p className="empty">No sales yet.</p> : (
-          <div className="sale-list">
-            {sales.map((sale) => (
-              <div className="sale-row" key={sale.id}>
-                <div><b>Sale #{sale.id}</b><small>{new Date(sale.createdAt).toLocaleString()}</small></div>
-                <span>{sale.items.reduce((sum, item) => sum + item.quantity, 0)} units</span>
-                <strong>{money.format(sale.total)}</strong>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      <ProductDialog open={productDialogOpen} product={editingProduct} onOpenChange={setProductDialogOpen} onSave={saveProduct} />
     </main>
   );
 }
