@@ -37,10 +37,18 @@ type ProductInput = Omit<Product, "id">;
 type SaleItem = { id: number; productName: string; quantity: number; subtotal: number };
 type Sale = { id: number; createdAt: string; total: number; items: SaleItem[] };
 type Cart = Record<number, number>;
+/** Email/password sessions come from Spring; Google/Apple still come from Supabase. */
+type Auth = { token: string; email: string; provider: "spring" | "supabase" };
+
+const AUTH_KEY = "pos.auth";
+
+function supabaseAuth(session: Session): Auth {
+  return { token: session.access_token, email: session.user.email ?? "", provider: "supabase" };
+}
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
-function AuthScreen() {
+function AuthScreen({ onAuthenticated }: { onAuthenticated: (auth: Auth) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -51,12 +59,23 @@ function AuthScreen() {
     setNotice("");
     const form = new FormData(event.currentTarget);
     const credentials = { email: String(form.get("email")), password: String(form.get("password")) };
-    const result = mode === "login"
-      ? await supabase.auth.signInWithPassword(credentials)
-      : await supabase.auth.signUp({ ...credentials, options: { emailRedirectTo: window.location.origin } });
-    setBusy(false);
-    if (result.error) return setNotice(result.error.message);
-    if (mode === "signup" && !result.data.session) setNotice("Check your email to confirm your account, then sign in.");
+
+    try {
+      const response = await fetch(`${API_URL}/auth/${mode === "login" ? "login" : "register"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(credentials),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) return setNotice(body.message ?? `Could not ${mode === "login" ? "sign in" : "register"}`);
+      const auth: Auth = { token: body.token, email: body.email, provider: "spring" };
+      localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+      onAuthenticated(auth);
+    } catch {
+      setNotice("Could not reach the server. It may still be waking up — try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function oauth(provider: "google" | "apple") {
@@ -104,7 +123,7 @@ function AuthScreen() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="password">Password</Label>
-                <Input id="password" name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={6} required />
+                <Input id="password" name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} required />
               </div>
               {notice && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p>}
               <Button className="w-full" size="lg" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</Button>
@@ -144,11 +163,12 @@ function AuthScreen() {
   );
 }
 
-function ProductDialog({ open, product, onOpenChange, onSave }: {
+function ProductDialog({ open, product, onOpenChange, onSave, onUpload }: {
   open: boolean;
   product: Product | null;
   onOpenChange: (open: boolean) => void;
   onSave: (input: ProductInput, uploadedPath: string | null) => Promise<void>;
+  onUpload: (file: File) => Promise<{ url: string; path: string }>;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -166,12 +186,9 @@ function ProductDialog({ open, product, onOpenChange, onSave }: {
       if (file instanceof File && file.size) {
         if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
         if (file.size > 5 * 1024 * 1024) throw new Error("Image must be 5 MB or smaller.");
-        const extension = (file.name.split(".").pop() ?? "jpg").replace(/[^a-z0-9]/gi, "") || "jpg";
-        const { data: userData } = await supabase.auth.getUser();
-        uploadedPath = `${userData.user?.id ?? "products"}/${crypto.randomUUID()}.${extension}`;
-        const upload = await supabase.storage.from(productImageBucket).upload(uploadedPath, file, { contentType: file.type });
-        if (upload.error) throw upload.error;
-        imageUrl = supabase.storage.from(productImageBucket).getPublicUrl(uploadedPath).data.publicUrl;
+        const uploaded = await onUpload(file);
+        uploadedPath = uploaded.path;
+        imageUrl = uploaded.url;
       }
       await onSave({
         name: String(form.get("name")).trim(),
@@ -237,7 +254,7 @@ function storagePath(imageUrl: string) {
 }
 
 export default function Home() {
-  const [session, setSession] = useState<Session | null>(null);
+  const [auth, setAuth] = useState<Auth | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
@@ -248,28 +265,57 @@ export default function Home() {
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
+  const signOut = useCallback(async () => {
+    localStorage.removeItem(AUTH_KEY);
+    setAuth(null);
+    await supabase.auth.signOut();
+  }, []);
+
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setAuthReady(true); });
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => { setSession(nextSession); setAuthReady(true); });
+    const stored = localStorage.getItem(AUTH_KEY);
+    if (stored) setAuth(JSON.parse(stored) as Auth);
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (data.session) setAuth(supabaseAuth(data.session));
+      setAuthReady(true);
+    });
+    // Only reacts to sign-ins and token refreshes; sign-out is handled explicitly so a
+    // Supabase null event cannot clobber a Spring session.
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (nextSession) {
+        localStorage.removeItem(AUTH_KEY);
+        setAuth(supabaseAuth(nextSession));
+      }
+      setAuthReady(true);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
   const api = useCallback(async (path: string, init?: RequestInit) => {
-    if (!session) throw new Error("Please sign in again");
+    if (!auth) throw new Error("Please sign in again");
+    const isFormData = init?.body instanceof FormData;
     const response = await fetch(`${API_URL}${path}`, {
       ...init,
       cache: "no-store",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, ...init?.headers },
+      headers: {
+        ...(isFormData ? {} : { "Content-Type": "application/json" }),
+        Authorization: `Bearer ${auth.token}`,
+        ...init?.headers,
+      },
     });
+    if (response.status === 401) {
+      await signOut();
+      throw new Error("Your session expired — please sign in again");
+    }
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.message ?? `Request failed (${response.status})`);
     }
     return response;
-  }, [session]);
+  }, [auth, signOut]);
 
   const loadData = useCallback(async () => {
-    if (!session) return;
+    if (!auth) return;
     setLoading(true);
     try {
       const [productResponse, saleResponse] = await Promise.all([api("/products"), api("/sales")]);
@@ -281,7 +327,7 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  }, [api, session]);
+  }, [api, auth]);
 
   useEffect(() => { void loadData(); }, [loadData]);
 
@@ -299,9 +345,21 @@ export default function Home() {
     });
   }
 
+  async function uploadImage(file: File) {
+    const body = new FormData();
+    body.append("file", file);
+    const response = await api("/images", { method: "POST", body });
+    return (await response.json()) as { url: string; path: string };
+  }
+
   async function removeImage(imageUrl: string | null) {
     const path = imageUrl ? storagePath(imageUrl) : null;
-    if (path) await supabase.storage.from(productImageBucket).remove([path]);
+    if (path) await removeImageAt(path);
+  }
+
+  async function removeImageAt(path: string) {
+    // A failed cleanup must not mask the error that triggered it.
+    await api(`/images?path=${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
   }
 
   async function saveProduct(input: ProductInput, uploadedPath: string | null) {
@@ -314,7 +372,7 @@ export default function Home() {
       await loadData();
       setMessage(editingProduct ? "Product updated" : "Product added");
     } catch (cause) {
-      if (uploadedPath) await supabase.storage.from(productImageBucket).remove([uploadedPath]);
+      if (uploadedPath) await removeImageAt(uploadedPath);
       throw cause;
     }
   }
@@ -352,7 +410,7 @@ export default function Home() {
   }
 
   if (!authReady) return <main className="grid min-h-screen place-items-center"><RefreshCw className="size-6 animate-spin text-primary" /></main>;
-  if (!session) return <AuthScreen />;
+  if (!auth) return <AuthScreen onAuthenticated={setAuth} />;
 
   return (
     <main className="min-h-screen">
@@ -363,8 +421,8 @@ export default function Home() {
             <div><p className="font-semibold leading-tight">Northstar POS</p><p className="text-xs text-muted-foreground">Inventory & checkout</p></div>
           </div>
           <div className="flex items-center gap-3">
-            <span className="hidden text-sm text-muted-foreground sm:block">{session.user.email}</span>
-            <Button variant="outline" size="sm" onClick={() => void supabase.auth.signOut()}><LogOut /> Sign out</Button>
+            <span className="hidden text-sm text-muted-foreground sm:block">{auth.email}</span>
+            <Button variant="outline" size="sm" onClick={() => void signOut()}><LogOut /> Sign out</Button>
           </div>
         </div>
       </header>
@@ -446,7 +504,7 @@ export default function Home() {
         </Card>
       </div>
 
-      <ProductDialog open={productDialogOpen} product={editingProduct} onOpenChange={setProductDialogOpen} onSave={saveProduct} />
+      <ProductDialog open={productDialogOpen} product={editingProduct} onOpenChange={setProductDialogOpen} onSave={saveProduct} onUpload={uploadImage} />
     </main>
   );
 }
