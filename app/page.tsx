@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { API_URL } from "@/lib/api";
 import { productImageBucket, supabase } from "@/lib/supabase";
 
 type Product = { id: number; name: string; price: number; stock: number; imageUrl: string | null };
@@ -37,7 +38,6 @@ type SaleItem = { id: number; productName: string; quantity: number; subtotal: n
 type Sale = { id: number; createdAt: string; total: number; items: SaleItem[] };
 type Cart = Record<number, number>;
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api";
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 function AuthScreen() {
@@ -57,6 +57,19 @@ function AuthScreen() {
     setBusy(false);
     if (result.error) return setNotice(result.error.message);
     if (mode === "signup" && !result.data.session) setNotice("Check your email to confirm your account, then sign in.");
+  }
+
+  async function oauth(provider: "google" | "apple") {
+    setBusy(true);
+    setNotice("");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      setBusy(false);
+      setNotice(error.message);
+    }
   }
 
   return (
@@ -96,6 +109,28 @@ function AuthScreen() {
               {notice && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p>}
               <Button className="w-full" size="lg" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</Button>
             </form>
+
+            <div className="my-6 flex items-center gap-3 text-xs uppercase tracking-wide text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />or continue with<span className="h-px flex-1 bg-border" />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => void oauth("google")}>
+                <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
+                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8Z" />
+                  <path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1A12 12 0 0 0 12 24Z" />
+                  <path fill="#FBBC05" d="M5.4 14.4a7.2 7.2 0 0 1 0-4.6V6.7H1.4a12 12 0 0 0 0 10.8l4-3.1Z" />
+                  <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.4 6.7l4 3.1C6.3 6.9 8.9 4.8 12 4.8Z" />
+                </svg>
+                Google
+              </Button>
+              <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => void oauth("apple")}>
+                <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden>
+                  <path d="M16.4 12.7c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.2-2.8.9-3.5.9-.7 0-1.9-.8-3.1-.8-1.6 0-3.1.9-3.9 2.4-1.7 2.9-.4 7.2 1.2 9.5.8 1.1 1.7 2.4 3 2.4 1.2 0 1.6-.8 3.1-.8 1.4 0 1.8.8 3.1.8 1.3 0 2.1-1.1 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.6-1-2.7-4.1ZM14.2 5.1c.7-.8 1.1-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4Z" />
+                </svg>
+                Apple
+              </Button>
+            </div>
+
             <p className="mt-6 text-center text-sm text-muted-foreground">
               {mode === "login" ? "New to Northstar?" : "Already have an account?"}{" "}
               <button className="font-medium text-primary hover:underline" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setNotice(""); }}>
