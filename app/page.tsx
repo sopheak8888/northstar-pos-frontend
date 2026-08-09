@@ -37,7 +37,7 @@ type ProductInput = Omit<Product, "id">;
 type SaleItem = { id: number; productName: string; quantity: number; subtotal: number };
 type Sale = { id: number; createdAt: string; total: number; items: SaleItem[] };
 type Cart = Record<number, number>;
-/** Email/password sessions come from Spring; Google/Apple still come from Supabase. */
+/** Email/password sessions come from Spring; GitHub sign-in still comes from Supabase. */
 type Auth = { token: string; email: string; provider: "spring" | "supabase" };
 
 const AUTH_KEY = "pos.auth";
@@ -78,7 +78,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (auth: Auth) => void
     }
   }
 
-  async function oauth(provider: "google" | "apple") {
+  async function oauth(provider: "github") {
     setBusy(true);
     setNotice("");
     const { error } = await supabase.auth.signInWithOAuth({
@@ -132,23 +132,12 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (auth: Auth) => void
             <div className="my-6 flex items-center gap-3 text-xs uppercase tracking-wide text-muted-foreground">
               <span className="h-px flex-1 bg-border" />or continue with<span className="h-px flex-1 bg-border" />
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => void oauth("google")}>
-                <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
-                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8Z" />
-                  <path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1A12 12 0 0 0 12 24Z" />
-                  <path fill="#FBBC05" d="M5.4 14.4a7.2 7.2 0 0 1 0-4.6V6.7H1.4a12 12 0 0 0 0 10.8l4-3.1Z" />
-                  <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.4 6.7l4 3.1C6.3 6.9 8.9 4.8 12 4.8Z" />
-                </svg>
-                Google
-              </Button>
-              <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => void oauth("apple")}>
-                <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden>
-                  <path d="M16.4 12.7c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.2-2.8.9-3.5.9-.7 0-1.9-.8-3.1-.8-1.6 0-3.1.9-3.9 2.4-1.7 2.9-.4 7.2 1.2 9.5.8 1.1 1.7 2.4 3 2.4 1.2 0 1.6-.8 3.1-.8 1.4 0 1.8.8 3.1.8 1.3 0 2.1-1.1 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.6-1-2.7-4.1ZM14.2 5.1c.7-.8 1.1-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4Z" />
-                </svg>
-                Apple
-              </Button>
-            </div>
+            <Button type="button" variant="outline" size="lg" className="w-full" disabled={busy} onClick={() => void oauth("github")}>
+              <svg viewBox="0 0 16 16" className="size-4" fill="currentColor" aria-hidden>
+                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-2.91-.88-2.91-2.9 0-.7.25-1.28.66-1.73-.06-.2-.29-.83.06-1.72 0 0 .55-.17 1.8.66a6.7 6.7 0 0 1 1.64-.22c.56 0 1.12.07 1.64.22 1.25-.85 1.8-.66 1.8-.66.35.89.12 1.52.06 1.72.41.45.66 1.02.66 1.73 0 2.03-1.14 2.7-2.92 2.9.29.26.55.75.55 1.51 0 1.09-.01 1.96-.01 2.23 0 .21.15.46.55.38A7.99 7.99 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+              </svg>
+              Continue with GitHub
+            </Button>
 
             <p className="mt-6 text-center text-sm text-muted-foreground">
               {mode === "login" ? "New to Northstar?" : "Already have an account?"}{" "}
